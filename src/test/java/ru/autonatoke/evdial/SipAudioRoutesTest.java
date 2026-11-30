@@ -21,8 +21,8 @@ public class SipAudioRoutesTest {
                 case "getDriverName": return "test-audio";
                 case "getType": return type;
                 case "hasCapability":
-                    return (args[0]==AudioDevice.Capabilities.Play && play)
-                            || (args[0]==AudioDevice.Capabilities.Record && record);
+                    return (args[0]==AudioDevice.Capabilities.CapabilityPlay && play)
+                            || (args[0]==AudioDevice.Capabilities.CapabilityRecord && record);
                 default: throw new AssertionError(method);
             }
         });

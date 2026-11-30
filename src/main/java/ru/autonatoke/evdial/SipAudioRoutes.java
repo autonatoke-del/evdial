@@ -45,11 +45,11 @@ final class SipAudioRoutes {
         AudioDevice[] devices=core.getExtendedAudioDevices();
         if(devices==null)return result;
         for(AudioDevice out:devices){
-            if((!handset(out) && !bluetooth(out)) || !out.hasCapability(AudioDevice.Capabilities.Play))continue;
+            if((!handset(out) && !bluetooth(out)) || !out.hasCapability(AudioDevice.Capabilities.CapabilityPlay))continue;
             AudioDevice input=null;
-            if(out.hasCapability(AudioDevice.Capabilities.Record)) input=out;
+            if(out.hasCapability(AudioDevice.Capabilities.CapabilityRecord)) input=out;
             if(input==null)for(AudioDevice in:devices){
-                if(!in.hasCapability(AudioDevice.Capabilities.Record))continue;
+                if(!in.hasCapability(AudioDevice.Capabilities.CapabilityRecord))continue;
                 if(bluetooth(out) ? bluetooth(in) && out.getDeviceName().equals(in.getDeviceName())
                         && out.getDriverName().equals(in.getDriverName())
                         : "Microphone".equals(in.getType().name())){
