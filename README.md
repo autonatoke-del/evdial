@@ -34,10 +34,10 @@ binary scans passed. The project owner confirmed the bundled EV raster artwork
 was generated for EVDial; its provenance and license scope are now recorded.
 The build delegates app updates to the repository client.
 
+The team filed [F-Droid packaging request #4905](https://gitlab.com/fdroid/rfp/-/work_items/4905) on 30 November 2026.
 This is **not yet an official F-Droid listing**. The candidate recipe remains
 disabled pending packaging review and verification for the official F-Droid
-build. The prepared evidence can accompany a packaging-review request; physical
-SIM/SIP checks are follow-up quality work. See [F-Droid preparation](docs/F-DROID.md)
+build. Physical SIM/SIP checks are follow-up quality work. See [F-Droid preparation](docs/F-DROID.md)
 for the exact status and commands. English and Russian listing text is maintained
 under `fastlane/metadata/android/`.
 

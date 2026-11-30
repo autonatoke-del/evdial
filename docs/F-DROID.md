@@ -2,6 +2,8 @@
 
 ## Publication status
 
+The team filed [F-Droid packaging request #4905](https://gitlab.com/fdroid/rfp/-/work_items/4905) on 30 November 2026.
+
 EVDial is **not yet published in the official F-Droid repository**. This directory
 and `fdroid/metadata/ru.autonatoke.evdial.design.yml` contain packaging preparation
 for review. The build entry remains disabled pending packaging review and
@@ -83,18 +85,16 @@ Do not sign an F-Droid candidate with the website's private key as a substitute 
 ## Review materials and remaining work
 
 - [App privacy information](../PRIVACY.md).
-- [Validation record](F-DROID-VALIDATION.md) and [submission draft](../fdroid/SUBMISSION.md).
+- [Validation record](F-DROID-VALIDATION.md) and [submission details](../fdroid/SUBMISSION.md).
 - English and Russian text under `fastlane/metadata/android/`, including changelog 21.
 - Listing icon rendered from the existing Android vector by `tools/render_listing_icon.py`.
 - [Owner-confirmed artwork provenance and license scope](F-DROID-ARTWORK.md), with exact hashes for all 15 project-generated raster assets.
 - The offline Open Charge Map subset includes source revision, modifications and CC BY 4.0 attribution in `src/main/assets/charging-license.txt`.
 - Candidate metadata is disabled and pins immutable packaging revision `a11262bb457db0c35d580789aaf5ee3ab312122c`. Automatic update checks remain disabled during packaging work.
 
-The prepared source-build, scan and artwork records can accompany a request for
-packaging review. The complete recipe and dependency provisioning still need
+The filed request links to the source-build, scan and artwork records. The complete recipe and dependency provisioning still need
 verification for F-Droid's official build, and reviewers need to confirm the
 optional proprietary links' AntiFeatures and the release/update configuration.
-These review and build steps remain separate from filing the request.
 
 Physical SIM/SIP checks, including Xiaomi/Samsung behavior, remain follow-up
 quality work before relying on the new SDK build. They are not presented as a
