@@ -224,12 +224,7 @@ public class MobileScreen extends Activity {
         micLabel = audioKey("Микрофон", R.drawable.sim_mic, () -> {
             if (isCurrent(call, Call.STATE_ACTIVE) && service.muteKnown()) service.setMuted(!service.audioMuted());
         });
-        speakerLabel = audioKey("Динамик", R.drawable.sim_speaker, () -> {
-            if (MobileCalls.live == service && service != null && service.canControlAudio(call)) {
-                service.toggleSpeaker(call);
-                updateAudio();
-            }
-        });
+        speakerLabel = audioKey("Звук", R.drawable.sim_speaker, () -> showAudioChoices(call));
         TextView keys = audioKey("Клавиши", R.drawable.ic_keypad, () -> { if (isCurrent(call, Call.STATE_ACTIVE)) openDigits(call); });
         keys.setEnabled(call.getState() == Call.STATE_ACTIVE);
         keys.setAlpha(keys.isEnabled() ? 1f : .45f);
@@ -261,18 +256,42 @@ public class MobileScreen extends Activity {
         else key.setCompoundDrawables(null, icon, null, null);
     }
 
+    private void showAudioChoices(Call call) {
+        MobileCalls target = service;
+        if (target == null || !target.canControlAudio(call)) return;
+        java.util.List<MobileCalls.AudioChoice> choices = target.audioChoices();
+        if (choices.isEmpty()) {
+            android.widget.Toast.makeText(this, "Устройства звука пока недоступны", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        MobileCalls.AudioChoice current = target.currentAudio();
+        String[] names = new String[choices.size()];
+        int selected = -1;
+        for (int i=0; i<choices.size(); i++) {
+            MobileCalls.AudioChoice choice = choices.get(i);
+            names[i] = choice.label;
+            if (current != null && current.key.equals(choice.key)) selected = i;
+        }
+        new StationSheet.Builder(this).setTitle("Звук звонка")
+            .setSingleChoiceItems(names, selected, (dialog, i) -> {
+                dialog.dismiss();
+                target.selectAudio(call, choices.get(i).key);
+            }).setNegativeButton("Отмена",null).show();
+    }
+
     private void updateAudio() {
         if (service == null || micLabel == null || speakerLabel == null || displayed == null) return;
         boolean micReady = displayed.getState() == Call.STATE_ACTIVE && service.muteKnown();
         micLabel.setEnabled(micReady);
         micLabel.setAlpha(micReady ? 1f : .45f);
         speakerLabel.setEnabled(service.canControlAudio(displayed));
-        boolean mic = !service.audioMuted(), loud = service.speakerSelected(displayed);
+        boolean mic = !service.audioMuted();
         setAudioKey(micLabel, mic, mic ? R.drawable.sim_mic : R.drawable.sim_muted);
-        boolean pending = service.speakerPending(displayed);
-        speakerLabel.setText(pending ? "Динамик…" : "Динамик");
-        setAudioKey(speakerLabel, loud, R.drawable.sim_speaker);
-        if (pending) speakerLabel.setContentDescription(loud ? "Громкая связь выбрана, ожидаем аудиоканал" : "Переключаем звук с динамика");
+        MobileCalls.AudioChoice current = service.currentAudio();
+        String route = current == null ? "" : current.label.split(" · ",2)[0];
+        speakerLabel.setText(route.isEmpty() ? "Звук" : "Звук: "+route);
+        setAudioKey(speakerLabel, false, R.drawable.sim_speaker);
+        speakerLabel.setContentDescription(current == null ? "Выбрать звук звонка" : "Выбрать звук звонка. Сейчас: "+current.label);
     }
 
     private void setAudioKey(TextView key, boolean on, int symbol) {

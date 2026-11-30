@@ -14,34 +14,61 @@ public class MobileCalls extends InCallService {
  private static final int ONGOING = 19;
  final ArrayList<Call> calls=new ArrayList<>();
  Runnable changed;
- private final Handler audioHandler = new Handler(Looper.getMainLooper());
- private final SpeakerRequest speakerRequest = new SpeakerRequest();
  private final ArrayList<CallEndpoint> endpoints = new ArrayList<>();
- private Call speakerCall;
- private CallEndpoint reportedEndpoint, returnEndpoint;
+ private CallEndpoint reportedEndpoint, lastBluetoothEndpoint;
  private CallAudioState reportedAudio;
  private Boolean reportedMute;
- private int returnRoute = CallAudioState.ROUTE_WIRED_OR_EARPIECE;
- private int routeAttempts, previousSpeakerCallState = -1;
- private long inFlightRevision = -1;
- private boolean routeQueued;
- private final Runnable routeRetry = () -> {routeQueued=false;applySpeakerRequest();};
+ private boolean legacyBluetooth, modernEndpointsKnown;
+ private long audioRevision;
+ static final class AudioChoice {
+  final String key,label;
+  final int legacy;
+  final CallEndpoint endpoint;
+  AudioChoice(String key,String label,int legacy,CallEndpoint endpoint){
+   this.key=key;this.label=label;this.legacy=legacy;this.endpoint=endpoint;
+  }
+ }
  final Call.Callback monitor=new Call.Callback(){
   @Override public void onStateChanged(Call call,int state){render();}
   @Override public void onDetailsChanged(Call call,Call.Details d){render();}
  };
  @Override public void onCreate(){super.onCreate();ringNotice=new CallNotice(this,MobileScreen.class,CallNotice.SIM);}
  public void onCallAdded(Call c){super.onCallAdded(c);live=this;calls.add(c);c.registerCallback(monitor);render();if(c.getState()!=Call.STATE_RINGING)startActivity(new Intent(this,MobileScreen.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP));}
- public void onCallRemoved(Call c){c.unregisterCallback(monitor);calls.remove(c);if(c==speakerCall)clearSpeakerRequest();render();super.onCallRemoved(c);}
- public void onCallAudioStateChanged(CallAudioState s){reportedAudio=s;if(s!=null)reportedMute=s.isMuted();audioChanged();}
+ public void onCallRemoved(Call c){c.unregisterCallback(monitor);calls.remove(c);audioRevision++;if(calls.isEmpty()){lastBluetoothEndpoint=null;legacyBluetooth=false;}render();super.onCallRemoved(c);}
+ public void onCallAudioStateChanged(CallAudioState s){
+  reportedAudio=s;
+  if(s!=null){
+   reportedMute=s.isMuted();
+   if(Build.VERSION.SDK_INT<34 || !modernEndpointsKnown){
+    boolean available=(s.getSupportedRouteMask()&CallAudioState.ROUTE_BLUETOOTH)!=0;
+    boolean lost=legacyBluetooth&&!available;
+    if(!available || (s.getRoute()!=CallAudioState.ROUTE_SPEAKER && s.getRoute()!=CallAudioState.ROUTE_BLUETOOTH))
+     legacyBluetooth=false;
+    else if(s.getRoute()==CallAudioState.ROUTE_BLUETOOTH)legacyBluetooth=true;
+    if(lost)fallbackToEarpiece();
+   }
+  }
+  audioChanged();
+ }
  public void onCallEndpointChanged(CallEndpoint endpoint){
   if(android.os.Build.VERSION.SDK_INT>=34){
    reportedEndpoint=endpoint;
+   if(endpoint!=null&&endpoint.getEndpointType()==CallEndpoint.TYPE_BLUETOOTH)lastBluetoothEndpoint=endpoint;
+   else if(endpoint!=null && endpoint.getEndpointType()!=CallEndpoint.TYPE_SPEAKER)lastBluetoothEndpoint=null;
    audioChanged();
   }
  }
  @Override public void onAvailableCallEndpointsChanged(List<CallEndpoint> available) {
+  modernEndpointsKnown=true;
   endpoints.clear();endpoints.addAll(available);
+  CallEndpoint selected=lastBluetoothEndpoint;
+  lastBluetoothEndpoint=null;
+  CallEndpoint current=actualEndpoint();
+  if(current!=null&&current.getEndpointType()==CallEndpoint.TYPE_BLUETOOTH)
+   for(CallEndpoint e:endpoints)if(e.getIdentifier().equals(current.getIdentifier()))lastBluetoothEndpoint=e;
+  if(selected!=null && endpoints.stream().noneMatch(e->e.getIdentifier().equals(selected.getIdentifier()))
+     && (current==null || current.getEndpointType()==CallEndpoint.TYPE_SPEAKER
+         || current.getIdentifier().equals(selected.getIdentifier()))) fallbackToEarpiece();
   audioChanged();
  }
  @Override public void onMuteStateChanged(boolean muted) {
@@ -59,118 +86,91 @@ public class MobileCalls extends InCallService {
  private CallAudioState audioState() {
   CallAudioState current=getCallAudioState();return current!=null?current:reportedAudio;
  }
- private Boolean actualSpeaker() {
-  if(Build.VERSION.SDK_INT>=34){
-   CallEndpoint e=reportedEndpoint!=null?reportedEndpoint:getCurrentCallEndpoint();
-   if(e!=null)return e.getEndpointType()==CallEndpoint.TYPE_SPEAKER;
+ private CallEndpoint actualEndpoint(){
+  return Build.VERSION.SDK_INT>=34?(reportedEndpoint!=null?reportedEndpoint:getCurrentCallEndpoint()):null;
+ }
+
+ private static String routeLabel(int route){
+  switch(route){
+   case CallAudioState.ROUTE_EARPIECE: return "У уха";
+   case CallAudioState.ROUTE_SPEAKER: return "Громкая связь";
+   case CallAudioState.ROUTE_BLUETOOTH: return "Bluetooth";
+   case CallAudioState.ROUTE_WIRED_HEADSET: return "Проводная гарнитура";
+   default: return "Системный звук";
   }
-  CallAudioState a=audioState();return a==null?null:a.getRoute()==CallAudioState.ROUTE_SPEAKER;
  }
- boolean speakerSelected(Call call) {
-  return call==speakerCall?speakerRequest.selected(actualSpeaker()):Boolean.TRUE.equals(actualSpeaker());
+ @android.annotation.TargetApi(34)
+ private static AudioChoice modernChoice(CallEndpoint endpoint){
+  int route;
+  switch(endpoint.getEndpointType()){
+   case CallEndpoint.TYPE_EARPIECE: route=CallAudioState.ROUTE_EARPIECE;break;
+   case CallEndpoint.TYPE_SPEAKER: route=CallAudioState.ROUTE_SPEAKER;break;
+   case CallEndpoint.TYPE_BLUETOOTH: route=CallAudioState.ROUTE_BLUETOOTH;break;
+   case CallEndpoint.TYPE_WIRED_HEADSET: route=CallAudioState.ROUTE_WIRED_HEADSET;break;
+   default: route=0;
+  }
+  String label=routeLabel(route);
+  if(route==CallAudioState.ROUTE_BLUETOOTH&&!endpoint.getEndpointName().toString().trim().isEmpty())
+   label+=" · "+endpoint.getEndpointName();
+  return new AudioChoice(endpoint.getIdentifier().toString(),label,route,endpoint);
  }
- boolean speakerPending(Call call) { return call==speakerCall && speakerRequest.pending(); }
+ List<AudioChoice> audioChoices(){
+  List<AudioChoice> choices=new ArrayList<>();
+  if(Build.VERSION.SDK_INT>=34&&modernEndpointsKnown){
+   for(CallEndpoint e:endpoints)choices.add(modernChoice(e));
+  }else{
+   CallAudioState state=audioState();
+   if(state!=null)for(int route:new int[]{CallAudioState.ROUTE_EARPIECE,CallAudioState.ROUTE_SPEAKER,
+      CallAudioState.ROUTE_BLUETOOTH,CallAudioState.ROUTE_WIRED_HEADSET})
+    if((state.getSupportedRouteMask()&route)!=0)choices.add(new AudioChoice(""+route,routeLabel(route),route,null));
+  }
+  return choices;
+ }
+ AudioChoice currentAudio(){
+  CallEndpoint e=actualEndpoint();
+  if(e!=null)return modernChoice(e);
+  CallAudioState a=audioState();
+  if(a==null)return null;
+  int route=a.getRoute();
+  return new AudioChoice(""+route,routeLabel(route),route,null);
+ }
  boolean muteKnown() { return reportedMute!=null || audioState()!=null; }
  boolean audioMuted() { CallAudioState a=audioState();return reportedMute!=null?reportedMute:a!=null&&a.isMuted(); }
-
- void toggleSpeaker(Call call) {
-  if(!canControlAudio(call))return;
-  if(speakerCall!=call){clearSpeakerRequest();speakerCall=call;}
-  // Restore the previous headset/earpiece instead of forcing the phone's earpiece.
-  if(!speakerRequest.selected(actualSpeaker())){
-   CallAudioState a=audioState();
-   if(a!=null && a.getRoute()!=CallAudioState.ROUTE_SPEAKER)returnRoute=a.getRoute();
-   if(Build.VERSION.SDK_INT>=34){
-    CallEndpoint e=reportedEndpoint!=null?reportedEndpoint:getCurrentCallEndpoint();
-    if(e!=null && e.getEndpointType()!=CallEndpoint.TYPE_SPEAKER)returnEndpoint=e;
-   }
-  }
-  speakerRequest.toggle(actualSpeaker());
-  routeAttempts=0;inFlightRevision=-1;
-  previousSpeakerCallState=call.getState();
-  cancelRouteRetry();
-  applySpeakerRequest();
-  if(changed!=null)changed.run();
- }
-
- private void clearSpeakerRequest() {
-  cancelRouteRetry();
-  speakerRequest.clear();speakerCall=null;returnEndpoint=null;
-  returnRoute=CallAudioState.ROUTE_WIRED_OR_EARPIECE;
-  routeAttempts=0;inFlightRevision=-1;previousSpeakerCallState=-1;
- }
- private void reconcileSpeakerRequest() {
-  if(speakerCall==null)return;
-  if(!canControlAudio(speakerCall)){clearSpeakerRequest();return;}
-  int state=speakerCall.getState();
-  if(previousSpeakerCallState!=state){previousSpeakerCallState=state;routeAttempts=0;}
-  speakerRequest.observe(actualSpeaker(),state!=Call.STATE_ACTIVE);
-  if(!speakerRequest.pending()){cancelRouteRetry();return;}
-  if(routeAttempts<8 && !routeQueued)postRouteRetry(250);
- }
  private void audioChanged() {
-  reconcileSpeakerRequest();
   updateProximity(audioState());
   if(changed!=null)changed.run();
  }
- private void cancelRouteRetry() { audioHandler.removeCallbacks(routeRetry);routeQueued=false; }
- private void postRouteRetry(long delay) { routeQueued=true;audioHandler.postDelayed(routeRetry,delay); }
- private void scheduleRouteRetry() {
-  cancelRouteRetry();
-  if(!speakerRequest.pending())return;
-  if(routeAttempts<8)postRouteRetry(400);
-  else if(speakerCall!=null && speakerCall.getState()==Call.STATE_ACTIVE){
-   clearSpeakerRequest();
-   android.widget.Toast.makeText(this,"Не удалось переключить звук. Нажмите «Динамик» ещё раз.",android.widget.Toast.LENGTH_SHORT).show();
-   if(changed!=null)changed.run();
-  }
+ private void fallbackToEarpiece(){
+  Call call=current();
+  if(call==null||call.getState()!=Call.STATE_ACTIVE)return;
+  for(AudioChoice c:audioChoices())if(c.legacy==CallAudioState.ROUTE_EARPIECE){selectAudio(call,c.key,false);return;}
  }
- private void applySpeakerRequest() {
-  cancelRouteRetry();
-  if(speakerCall==null || !canControlAudio(speakerCall)){clearSpeakerRequest();return;}
-  speakerRequest.observe(actualSpeaker(),speakerCall.getState()!=Call.STATE_ACTIVE);
-  if(!speakerRequest.pending() || inFlightRevision==speakerRequest.revision())return;
-  if(routeAttempts++>=8)return;
-  final long request=speakerRequest.revision();
-  final Call target=speakerCall;
-  try {
-   if(Build.VERSION.SDK_INT>=34 && !endpoints.isEmpty()){
-    CallEndpoint desired=chooseEndpoint(speakerRequest.desired());
-    if(desired==null){scheduleRouteRetry();return;}
-    inFlightRevision=request;
-    requestCallEndpointChange(desired,getMainExecutor(),new OutcomeReceiver<Void,CallEndpointException>(){
-     public void onResult(Void ignored){completeRouteRequest(target,request);}
-     public void onError(CallEndpointException error){completeRouteRequest(target,request);}
+ void selectAudio(Call call,String key){selectAudio(call,key,true);}
+ private void selectAudio(Call call,String key,boolean showError){
+  if(!canControlAudio(call))return;
+  long revision=++audioRevision;
+  AudioChoice route=null;
+  for(AudioChoice c:audioChoices())if(c.key.equals(key)){route=c;break;}
+  if(route==null){if(showError)audioError(call,revision);return;}
+  try{
+   if(route.legacy==CallAudioState.ROUTE_SPEAKER){lastBluetoothEndpoint=null;legacyBluetooth=false;}
+   if(Build.VERSION.SDK_INT>=34 && route.endpoint!=null){
+    requestCallEndpointChange(route.endpoint,getMainExecutor(),new OutcomeReceiver<Void,CallEndpointException>(){
+     public void onResult(Void ignored){} // The displayed state comes only from Android's route callback.
+     public void onError(CallEndpointException error){if(showError)audioError(call,revision);}
     });
-   } else {
-    // Android 8-13, and OEM initialization before the endpoint list arrives.
-    setAudioRoute(speakerRequest.desired()?CallAudioState.ROUTE_SPEAKER:legacyReturnRoute());
-    scheduleRouteRetry();
+   }else{
+    setAudioRoute(route.legacy);
+    if(showError)new Handler(Looper.getMainLooper()).postDelayed(()->{
+     AudioChoice actual=currentAudio();
+     if(actual==null||!actual.key.equals(key))audioError(call,revision);
+    },1500);
    }
-  } catch(IllegalArgumentException|IllegalStateException|SecurityException unavailable) {
-   inFlightRevision=-1;scheduleRouteRetry();
-  }
+  }catch(IllegalArgumentException|IllegalStateException|SecurityException unavailable){if(showError)audioError(call,revision);}
  }
- private void completeRouteRequest(Call target,long request) {
-  // Never let a late callback undo a second tap or a new call.
-  if(speakerCall!=target || speakerRequest.revision()!=request)return;
-  inFlightRevision=-1;
-  speakerRequest.observe(actualSpeaker(),target.getState()!=Call.STATE_ACTIVE);
-  scheduleRouteRetry();
-  if(changed!=null)changed.run();
- }
- @android.annotation.TargetApi(34)
- private CallEndpoint chooseEndpoint(boolean speaker) {
-  if(speaker){for(CallEndpoint e:endpoints)if(e.getEndpointType()==CallEndpoint.TYPE_SPEAKER)return e;return null;}
-  if(returnEndpoint!=null){for(CallEndpoint e:endpoints)if(e.getIdentifier().equals(returnEndpoint.getIdentifier()))return e;}
-  for(int type:new int[]{CallEndpoint.TYPE_WIRED_HEADSET,CallEndpoint.TYPE_EARPIECE,CallEndpoint.TYPE_BLUETOOTH})
-   for(CallEndpoint e:endpoints)if(e.getEndpointType()==type)return e;
-  return null;
- }
- private int legacyReturnRoute() {
-  CallAudioState a=audioState();
-  if(a!=null && (a.getSupportedRouteMask()&returnRoute)!=0)return returnRoute;
-  return CallAudioState.ROUTE_WIRED_OR_EARPIECE;
+ private void audioError(Call call,long revision){
+  if(revision==audioRevision&&canControlAudio(call))
+   android.widget.Toast.makeText(this,"Не удалось переключить звук",android.widget.Toast.LENGTH_SHORT).show();
  }
  public void onBringToForeground(boolean keypad){startActivity(new Intent(this,MobileScreen.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP));}
  Call current(){for(Call c:calls)if(c.getState()==Call.STATE_RINGING)return c;for(Call c:calls)if(c.getState()!=Call.STATE_HOLDING&&c.getState()!=Call.STATE_DISCONNECTED)return c;return calls.isEmpty()?null:calls.get(0);}
@@ -192,7 +192,6 @@ public class MobileCalls extends InCallService {
   ((Phone)getApplication()).proximity.cellular(talking && earpiece);
  }
  void render(){
-  reconcileSpeakerRequest();
   updateProximity(audioState());
   NotificationManager m=getSystemService(NotificationManager.class);Call c=current();
   if(c!=null&&c.getState()==Call.STATE_RINGING){
@@ -211,5 +210,5 @@ public class MobileCalls extends InCallService {
   }
   if(changed!=null)changed.run();
  }
- public void onDestroy(){clearSpeakerRequest();((Phone)getApplication()).proximity.cellular(false);ringNotice.clear();getSystemService(NotificationManager.class).cancel(ONGOING);live=null;if(changed!=null)changed.run();super.onDestroy();}
+ public void onDestroy(){audioRevision++;((Phone)getApplication()).proximity.cellular(false);ringNotice.clear();getSystemService(NotificationManager.class).cancel(ONGOING);live=null;if(changed!=null)changed.run();super.onDestroy();}
 }

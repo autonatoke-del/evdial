@@ -178,13 +178,13 @@ public class Dialer extends Activity {
   tools=row();
   tools.setPadding(0,dp(12),0,dp(4));
   micControl=callTool("Микрофон",R.drawable.sim_mic);
-  speakerControl=callTool("Динамик",R.drawable.sim_speaker);
+  speakerControl=callTool("Звук",R.drawable.sim_speaker);
   keysControl=callTool("Клавиши",R.drawable.ic_keypad);
   micControl.setOnClickListener(v->{
    if(shownCall==null||phone.active!=shownCall||phone.ringing())return;
    phone.sipCore().setMicEnabled(!phone.sipCore().isMicEnabled());refresh();
   });
-  speakerControl.setOnClickListener(v->switchSipSpeaker());
+  speakerControl.setOnClickListener(v->showSipAudioChoices());
   keysControl.setOnClickListener(v->{
    if(shownCall==null||phone.active!=shownCall||phone.ringing())return;
    sipKeysOpen=!sipKeysOpen;refresh();
@@ -893,17 +893,30 @@ public class Dialer extends Activity {
   }
   if(phone.accept(target)!=0)note("Не удалось принять звонок");
  }
- private void switchSipSpeaker(){
+ private static final int SIP_BLUETOOTH_PERMISSION=31;
+ private void showSipAudioChoices(){
   Call target=shownCall;
   if(target==null||target!=phone.active||phone.ringing())return;
-  AudioDevice output=target.getOutputAudioDevice();
-  boolean speaker=output!=null&&output.getType()==AudioDevice.Type.Speaker;
-  AudioDevice.Type desired=speaker?AudioDevice.Type.Earpiece:AudioDevice.Type.Speaker;
-  for(AudioDevice device:phone.sipCore().getExtendedAudioDevices()){
-   if(device.getType()==desired){
-    target.setOutputAudioDevice(device);phone.updateSipProximity();refresh();return;
-   }
+  java.util.List<SipAudioRoutes.Choice> choices=phone.sipAudio.choices();
+  boolean needsBluetooth=Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED;
+  if(choices.isEmpty()&&!needsBluetooth){note("Устройства звука пока недоступны");return;}
+  String[] names=new String[choices.size()+(needsBluetooth?1:0)];
+  if(needsBluetooth)names[choices.size()]="Разрешить Bluetooth";
+  int selected=-1;
+  for(int i=0;i<choices.size();i++){
+   SipAudioRoutes.Choice c=choices.get(i);
+   names[i]=c.label;
+   if(c.matches(target))selected=i;
   }
+  new StationSheet.Builder(this).setTitle("Звук звонка")
+    .setSingleChoiceItems(names,selected,(dialog,i)->{
+     dialog.dismiss();
+     if(target!=phone.active)return;
+     if(i==choices.size()&&needsBluetooth){
+      requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},SIP_BLUETOOTH_PERMISSION);return;
+     }
+     if(!phone.selectSipAudio(target,choices.get(i).id))note("Не удалось переключить звук");
+    }).setNegativeButton("Отмена",null).show();
  }
  private TextView callTool(String title,int symbol){
   TextView control=button(title,13,0xc4202b26,FG);
@@ -963,6 +976,13 @@ public class Dialer extends Activity {
  public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
   super.onRequestPermissionsResult(request,permissions,grants);
   boolean granted=grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED;
+  if(request==SIP_BLUETOOTH_PERMISSION){
+   if(granted&&phone.active!=null&&!phone.ringing()){
+    phone.sipCore().reloadSoundDevices();
+    showSipAudioChoices();
+   }else if(!granted)note("Bluetooth недоступен без разрешения");
+   return;
+  }
   if(request==7||request==8||request==DISPLAY_PERMISSION){
    if(grants.length>0)showCallDisplay(request==7);
    return;
@@ -1055,10 +1075,11 @@ public class Dialer extends Activity {
    callIdentity.setText(knownName.isEmpty()?caller:knownName);
    callAddress.setText(caller);callAddress.setVisibility(knownName.isEmpty()?View.GONE:View.VISIBLE);
    boolean liveMic=phone.sipCore().isMicEnabled();
-   boolean speaker=shownCall.getOutputAudioDevice()!=null&&shownCall.getOutputAudioDevice().getType()==AudioDevice.Type.Speaker;
+   String route=SipAudioRoutes.label(shownCall.getOutputAudioDevice());
    toolState(micControl,!liveMic,liveMic?"Выключить микрофон":"Включить микрофон");
    micControl.setText(liveMic?"Микрофон":"Без звука");
-   toolState(speakerControl,speaker,speaker?"Выключить громкую связь":"Включить громкую связь");
+   speakerControl.setText("Звук: "+route);
+   toolState(speakerControl,false,"Выбрать звук звонка. Сейчас: "+route);
    toolState(keysControl,sipKeysOpen,sipKeysOpen?"Скрыть клавиши":"Открыть клавиши");
   }else{
    updateCallLabel(cell,sipReady);
