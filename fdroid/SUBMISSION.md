@@ -2,7 +2,7 @@
 
 Application ID: `ru.autonatoke.evdial.design`
 
-This draft packaging request is prepared on behalf of the upstream project owner, who requested inclusion in the official F-Droid repository. It has not been submitted or accepted. The project is an actively used preview; it does not yet have a long public release history.
+The EVDial team filed [F-Droid packaging request #4905](https://gitlab.com/fdroid/rfp/-/work_items/4905) on 30 November 2026. This document supplies the technical details linked from that request. Packaging review, an official F-Droid build and catalog inclusion are pending. The project is an actively used preview; it does not yet have a long public release history.
 
 ## Links
 
