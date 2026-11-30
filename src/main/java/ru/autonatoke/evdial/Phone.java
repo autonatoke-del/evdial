@@ -16,6 +16,7 @@ import org.linphone.core.*;
 
 public class Phone extends Application {
  private Core core;
+ SipAudioRoutes sipAudio;
  CallProximity proximity;
  CallNotice ringNotice;
  Account account;
@@ -45,9 +46,10 @@ public class Phone extends Application {
   core=f.createCoreWithConfig(f.createConfigFromString("[sip]\nstore_auth_info=0\n"),this);
   core.setMaxCalls(1); core.setPushNotificationEnabled(false);
   core.setVideoCaptureEnabled(false); core.setVideoDisplayEnabled(false);
+  sipAudio=new SipAudioRoutes(core);
   core.addListener(new CoreListenerStub(){
-   public void onAudioDeviceChanged(Core c,AudioDevice device){updateSipProximity();}
-   public void onAudioDevicesListUpdated(Core c){updateSipProximity();}
+   public void onAudioDeviceChanged(Core c,AudioDevice device){sipAudio.changed(active);refresh();}
+   public void onAudioDevicesListUpdated(Core c){sipAudio.changed(active);refresh();}
    public void onCallLogUpdated(Core c,CallLog log){SipHistory.record(Phone.this,log);}
    public void onAccountRegistrationStateChanged(Core c,Account a,RegistrationState s,String message){
     if(!a.equals(account)) return;
@@ -65,6 +67,12 @@ public class Phone extends Application {
   }
   return core;
  }
+ boolean selectSipAudio(Call call,String id){
+  if(call==null||active!=call||ringing())return false;
+  boolean result=sipAudio.select(call,id);
+  refresh();
+  return result;
+ }
  void callStateChanged(Call call,Call.State state,String message){
   if(call.getDir()==Call.Dir.Incoming && incomingRinging(state)){
    if(!listening()){call.decline(Reason.Busy);return;}
@@ -79,7 +87,7 @@ public class Phone extends Application {
   switch(state){
    case End: case Error: case Released:
     ringNotice.clear();
-    active=null;callAudioRequested=false;pendingAudioStart=null;
+    active=null;sipAudio.changed(null);callAudioRequested=false;pendingAudioStart=null;
     if(state!=Call.State.Released)phase=state==Call.State.Error?"Ошибка вызова · "+message:"Вызов завершён";
     updateService();break;
    default: active=call;
